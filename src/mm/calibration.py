@@ -42,3 +42,12 @@ def estimate_jump(S, inv):
     residuals = dS + jump_hat * x
     std_err = np.sqrt(np.sum(residuals**2) / (len(dS) - 1) / sxx)
     return jump_hat, std_err
+
+
+def jump_ratio(markout_bps, sigma_bps_per_sqrt_s, mean_gap_s):
+    # markout in units of the typical price move between two trades
+    return markout_bps / (sigma_bps_per_sqrt_s * np.sqrt(mean_gap_s))
+
+
+def simulator_jump(ratio, sigma, mean_fill_gap):
+    return ratio * sigma * np.sqrt(mean_fill_gap)
