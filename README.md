@@ -1,12 +1,13 @@
 # market-making
 
-Simulation and statistical analysis of inventory-aware market making (Avellaneda–Stoikov), with parameter calibration and adverse selection.
+Simulation and statistical analysis of inventory-aware market making (Avellaneda–Stoikov), with parameter calibration and adverse selection, tested on real Binance trades.
 
 ## Questions
 
 1. Does inventory-aware quoting reduce risk, and at what cost in mean P&L? How does the answer depend on risk aversion?
 2. Can the order-arrival parameters be calibrated from fill data and recovered accurately?
 3. How does the strategy perform when fills carry adverse selection, and how can it be corrected?
+4. How large is adverse selection in real trades, and how much does the correction recover at that size?
 
 ## Key results
 
@@ -14,6 +15,7 @@ Simulation and statistical analysis of inventory-aware market making (Avellaneda
 - **Experiment 2.** The reduction in risk levels off at γ ≈ 0.1, while the cost in mean P&L keeps growing, from 3.8 at γ = 0.1 to 13–15 at γ ≥ 0.5, with 95% confidence intervals from paired comparisons.
 - **Experiment 3.** A and k can be estimated from fills alone. The error falls like one over the square root of the data. Even with the least data, a typical calibration error (5th to 95th percentile) changes mean P&L by at most 4%.
 - **Experiment 4.** With adverse selection each fill costs half the jump, not the whole jump. Profit falls by 3.9 for every 0.1 of jump. The jump can be estimated from 100 sessions with a 95% interval of ±0.003. Widening the quotes by half of it is close to the best widening, and recovers up to 9 of the 39 lost at J = 1.
+- **Experiments 5 and 6.** In 1.9 million Binance trades, the passive side loses 0.72 bps (BTC-USDT) and 1.55 bps (WLD-USDT) to price impact within 60 seconds on a normal day, more than the half-spread it earns. With jumps of that size in the simulator, widening by half the jump recovers 17% and 13% of the lost P&L.
 
 ## Model
 
@@ -159,6 +161,79 @@ For J = 0.5 and J = 1 half the jump is the best of these fractions, and widening
 
 **Finding:** adverse selection erodes profit linearly, by 3.9 for every 0.1 of jump, and widening the quotes by half the estimated jump recovers part of it: 3.1 of the 19.4 lost at J = 0.5, and 9.0 of the 38.8 lost at J = 1. The rest cannot be avoided by quoting wider, since wider quotes also mean fewer fills. The correction raises the standard deviation slightly for moderate jumps, and lowers it for the largest one.
 
+### Experiment 5: adverse selection in real Binance trades
+
+Every trade has a passive side, the limit order that was hit. Here we measure how much that side loses as the price moves after the trade.
+
+**Data.** Binance spot aggregated trades for BTC-USDT and a less liquid pair, WLD-USDT. `experiments/choose_pair.py` checks 15 candidates on the normal day for two conditions: at least 100,000 trades, and a tick of at least 1 bp of the price, so the spread can never be tighter than that. Only WLD-USDT passes: 128,725 trades and a tick of 0.0001 on a price of 0.58, 1.7 bps. On BTC-USDT the tick is 0.0012 bps. The days are chosen by `experiments/choose_days.py` from BTC-USDT daily candles, September to November 2026, by (high − low) / open: the smallest range (12 September, 0.58%), the median (21 October, 2.73%) and the largest (21 November, 9.95%). Trades with the same time and side are merged, leaving 1.87 million trades.
+
+**Method.** Buys print at the ask and sells at the bid, so the mid at time t is estimated from the last buy and the last sell strictly before t. Right after a fast move one of the two is out of date, which makes the spread measured at the trade too wide. So the half-spread is measured separately, from buys and sells less than 10 ms apart at different prices, which hit the two sides of the same book. It comes to half a tick on the normal day: 0.0006 bps on BTC-USDT and 0.86 bps on WLD-USDT. For a trade at price p with side s (+1 if the buyer was the aggressor):
+
+```
+realized spread after τ = s · (p − mid(t + τ)) / p      (what the passive side keeps, bps)
+impact after τ          = half-spread − realized spread  (what it loses to the move)
+```
+
+Neither uses the mid at the moment of the trade. A trade is used only if none of its later mids is older than 60 seconds, so all horizons use the same trades. This drops at most 0.34% of the trades, except for WLD-USDT on the volatile day (2.9%) and the quiet day (11.5%). Confidence intervals use a block bootstrap with one-minute blocks, because nearby trades are correlated.
+
+**Fee.** 1.1 bps, the VIP 9 maker fee on Binance spot (0.825 bps when paid in BNB), from the Binance fee schedule on 18 December 2026. VIP 9 is the highest tier and this is the lowest fee, so most traders pay more.
+
+![Mean price impact against time after the trade, for both pairs and the three days](figures/exp5_markouts.png)
+
+Normal day, in bps:
+
+| Pair | Half-spread | Impact 1 s | 5 s | 30 s | 60 s (95% CI) | 300 s (95% CI) | Realized spread 60 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BTC-USDT | 0.0006 | 0.36 | 0.64 | 0.80 | 0.72 [0.47, 0.97] | 0.91 [0.50, 1.30] | −0.72 |
+| WLD-USDT | 0.86 | 0.42 | 0.98 | 1.39 | 1.55 [0.91, 2.40] | 2.22 [1.04, 3.41] | −0.70 |
+
+Impact after 60 seconds by trade size on the normal day, in five equal groups by notional (USDT). Few trades have exactly the same size, so the groups come out equal:
+
+| Group | BTC-USDT notional | Impact (95% CI) | WLD-USDT notional | Impact (95% CI) |
+|---:|---|---:|---|---:|
+| 1 | 0.83 – 29 | 0.35 [0.24, 0.46] | 0.06 – 18 | 1.73 [1.24, 2.16] |
+| 2 | 29 – 167 | 0.54 [0.38, 0.72] | 18 – 23 | 2.09 [−0.59, 5.69] |
+| 3 | 167 – 379 | 0.94 [0.18, 1.67] | 23 – 197 | 1.30 [0.70, 1.98] |
+| 4 | 379 – 1,664 | 0.75 [0.50, 0.99] | 197 – 332 | 0.69 [0.02, 1.35] |
+| 5 | 1,664 – 7.0 M | 1.03 [0.66, 1.45] | 332 – 317 k | 1.95 [1.54, 2.37] |
+
+**Findings:**
+- The passive side loses money even before the fee: after a minute the realized spread is −0.72 bps on BTC-USDT and −0.70 bps on WLD-USDT, and the 1.1 bps fee comes on top.
+- The impact grows with volatility: after 60 seconds it is 0.23 bps on the quiet day and 0.71 bps on the volatile day for BTC-USDT, and 1.90 and 3.66 bps for WLD-USDT.
+- On BTC-USDT bigger trades are more informed (0.35 bps for the smallest fifth, 1.03 for the largest); on WLD-USDT there is no clear pattern.
+
+**Robustness.** With the sides of the trades shuffled at random, the markout is at most 0.08 bps in absolute value at every horizon for both pairs, so the results do not come from the drift of the day. With a maximum age of 5 seconds instead of 60, the 60-second impact on BTC-USDT is 0.73 instead of 0.72; on WLD-USDT it is 1.70 instead of 1.55, but only 34% of its trades pass that rule.
+
+The simulator needs one number per pair, where the curve levels off. We take 60 seconds: on BTC-USDT the values at 30, 60 and 300 seconds overlap within their intervals, and on WLD-USDT the curve still rises slowly but the intervals get very wide after 60 seconds.
+
+### Experiment 6: the simulator recalibrated to real data
+
+To move the impact into the simulator we scale it by the typical price move between two trades, σ·√gap. Here σ is the realized volatility from one-minute mid changes and gap is the mean time between trades:
+
+```
+ratio = impact / (σ · √gap)
+```
+
+On the normal day the ratio is 2.82 for BTC-USDT (σ = 0.60 bps/√s, gap 0.18 s) and 1.06 for WLD-USDT (σ = 1.79, gap 0.67 s). In the simulator, jump = ratio · σ·√gap with σ = 2 and gap the mean time between fills without jumps (85.5 fills per path). This gives a jump of 0.61 for BTC-USDT and 0.23 for WLD-USDT, against a half-spread of about 0.75.
+
+We then rerun Experiment 4 with these jumps, widening the quotes by 0, ¼, ½, ¾ or all of the jump, with 10,000 paths on the same random numbers:
+
+```
+lost      = mean(no jump) − mean(jump, original)
+recovered = (mean(jump, corrected) − mean(jump, original)) / lost
+```
+
+![Share of the lost mean P&L recovered, against the widening](figures/exp6_recalibrated.png)
+
+| Pair | Jump | Mean P&L lost | ¼ | ½ | ¾ | Full jump |
+|---|---:|---:|---:|---:|---:|---:|
+| BTC-USDT | 0.61 | 23.7 | 13.9% | **17.4%** [17.0, 17.8] | 13.6% | 5.6% |
+| WLD-USDT | 0.23 | 8.9 | 8.7% | 13.4% [12.7, 14.1] | **14.2%** [13.4, 15.0] | 11.0% |
+
+The intervals are paired 95% intervals of the gain divided by the loss, with the loss treated as fixed.
+
+**Finding:** with the adverse selection measured in real trades, the strategy loses 41% of its mean P&L on BTC-USDT and 16% on WLD-USDT. Widening the quotes by half the jump recovers 17.4% and 13.4% of that loss; it is the best widening for BTC-USDT, while for WLD-USDT, with its smaller jump, three quarters does slightly better (14.2%).
+
 ## Limitations
 
 - **Price dynamics.** The mid-price is an arithmetic random walk with constant, known volatility and no drift. Real prices have changing volatility and heavier tails, and σ would also have to be estimated.
@@ -166,6 +241,7 @@ For J = 0.5 and J = 1 half the jump is the best of these fractions, and widening
 - **Adverse selection.** The jump is fixed, permanent and the same for every fill. In real markets the impact is random, partly temporary and depends on who is trading. Our estimate also relies on the jump being the only link between fills and price moves.
 - **Calibration.** Quoting at chosen distances to collect data has a cost that we ignore. The straight-line fit gives every distance the same weight, although far distances have fewer fills and noisier rates, and with little data distances without fills are dropped; both contribute to the small bias seen with 100 trials.
 - **End of the session.** Inventory left at T is valued at the mid-price, with no cost of liquidating it. This favours the symmetric strategy, which ends with much larger inventory.
+- **Real data.** Two pairs and three days are a small sample. The mid comes from the last trade on each side rather than the order book, so it can lag; the half-spread is measured separately for this reason, but later mids are still estimates. The impact treats the mid at the trade as the trade price minus the half-spread, so for a large order that walks through several price levels it comes out somewhat too low. Queue position is ignored. Consecutive trades in the same direction, such as one large order split up, count as separate trades. The fee is the top-tier one. The ratio used to move the impact into the simulator is one choice among several.
 - **Scope.** All results are for one parameter set, the paper's. The Avellaneda–Stoikov quotes are the paper's approximate solution, not the exact optimum of the discrete model simulated here.
 
 ## Project structure
@@ -175,8 +251,11 @@ src/mm/simulator.py     simulation of prices, fills, cash, inventory and P&L
 src/mm/strategies.py    symmetric and Avellaneda–Stoikov quotes, adverse-selection correction
 src/mm/stats.py         paired confidence intervals: normal formula and bootstrap
 src/mm/calibration.py   estimation of A, k and the adverse-selection jump from data
+src/mm/realdata.py      download, loading and merging of Binance trades
+src/mm/markouts.py      mid-price from trades, half-spread, realized spread and volatility
 experiments/            one script per experiment, each writes its figure to figures/
-tests/                  automated checks of every stage
+results/exp5.json       numbers from Experiment 5, read by Experiment 6
+tests/                  automated checks of every stage, none of them uses the network
 ```
 
 ## Reproducing
@@ -184,7 +263,7 @@ tests/                  automated checks of every stage
 ```bash
 ./setup.sh
 source .venv/bin/activate
-pytest                                       # 35 tests, under a second
+pytest                                       # 45 tests, about a second
 ```
 
 Each experiment runs with one command, prints its tables and saves its figure in `figures/`. Each takes a few seconds, and the same seed always gives the same numbers.
@@ -195,6 +274,10 @@ python experiments/exp1_replication.py       # Experiment 1
 python experiments/exp2_risk_aversion.py     # Experiment 2
 python experiments/exp3_calibration.py       # Experiment 3
 python experiments/exp4_adverse_selection.py # Experiment 4
+python experiments/choose_days.py            # the three days for Experiment 5
+python experiments/choose_pair.py            # the second pair for Experiment 5
+python experiments/exp5_real_markouts.py     # Experiment 5, downloads about 50 MB to data/ once
+python experiments/exp6_recalibrated.py      # Experiment 6, uses results/exp5.json
 ```
 
 ## Reference
