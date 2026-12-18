@@ -224,3 +224,6 @@ __marimo__/
 
 # Local VS Code settings
 .vscode/
+
+# Downloaded market data
+data/
